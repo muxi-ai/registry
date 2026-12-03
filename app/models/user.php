@@ -254,6 +254,14 @@ class User extends TinyModel
     }
 
     /**
+     * HKDF context label for CLI token lookup hashes.
+     *
+     * Baked into every stored token_hmac. Changing it invalidates all of them,
+     * so it has to stay as it is.
+     */
+    private const CLI_TOKEN_CONTEXT = 'cli_token';
+
+    /**
      * Creates a new CLI token for a user
      *
      * @param int $userId The user's ID
@@ -262,11 +270,14 @@ class User extends TinyModel
      */
     public function createCliToken(int $userId, string $name = 'CLI Token'): string
     {
+        $secret = (string) @$_SERVER['TINY_CRYPTO_SECRET'];
         $token = 'mxr_' . tiny::nanoId(60);
-        $token_hash = tiny::cypher()->encrypt($token, @$_SERVER['TINY_CRYPTO_SECRET']);
         tiny::db()->insert('cli_tokens', [
             'user_id' => $userId,
-            'token_hash' => $token_hash,
+            // Reversible legacy copy, written only so that rolling back to the
+            // previous release keeps tokens working. Phase 4 drops the column.
+            'token_hash' => tiny::cypher()->encrypt($token, $secret),
+            'token_hmac' => tiny::cypher()->index($token, $secret, self::CLI_TOKEN_CONTEXT),
             'name' => $name,
             'expires_at' => '2099-12-31 23:59:59', // never expire
             'created_at' => date('Y-m-d H:i:s'),
@@ -278,28 +289,66 @@ class User extends TinyModel
     /**
      * Retrieves a user by their CLI token
      *
+     * Matches on the token's HMAC. A token issued before token_hmac existed is
+     * found by its legacy ciphertext instead and has its HMAC written on the
+     * way out, so an active token upgrades itself the first time it is used and
+     * nobody has to re-authenticate.
+     *
      * @param string $token The token to search for
      * @return array|null The user's data as an associative array or null if not found
      */
     public function getUserByCliToken(string $token): ?array
     {
-        $token_hash = tiny::cypher()->encrypt($token, @$_SERVER['TINY_CRYPTO_SECRET']);
-        $user = tiny::db()->getOneQuery('
-            SELECT u.*, c.id as token_id, c.name as token_name
-            FROM users u
-            LEFT JOIN cli_tokens c ON u.id = c.user_id
-            WHERE c.token_hash = ? AND c.expires_at > ?
-        ', [$token_hash, date('Y-m-d H:i:s')]);
+        $secret = (string) @$_SERVER['TINY_CRYPTO_SECRET'];
+        $now = date('Y-m-d H:i:s');
+        $hmac = tiny::cypher()->index($token, $secret, self::CLI_TOKEN_CONTEXT);
+
+        $needsUpgrade = false;
+        $user = $this->findUserByCliTokenColumn('token_hmac', $hmac, $now);
+
+        if (!$user) {
+            $legacy = tiny::cypher()->encrypt($token, $secret);
+            $user = $this->findUserByCliTokenColumn('token_hash', $legacy, $now);
+            $needsUpgrade = (bool) $user;
+        }
 
         if (!$user) {
             return null;
         }
 
-        tiny::db()->update('cli_tokens', [
-            'last_used_at' => date('Y-m-d H:i:s'),
-        ], ['id' => $user['token_id']]);
+        $changes = ['last_used_at' => $now];
+        if ($needsUpgrade) {
+            $changes['token_hmac'] = $hmac;
+        }
+        tiny::db()->update('cli_tokens', $changes, ['id' => $user['token_id']]);
 
         return $user;
+    }
+
+    /**
+     * Fetches the user who owns an unexpired CLI token, matched on one column
+     *
+     * @param string $column Column to match -- token_hmac or token_hash only
+     * @param string $value The value to match against it
+     * @param string $now Timestamp used for the expiry comparison
+     * @return array|null The joined user row, or null if there is no match
+     */
+    private function findUserByCliTokenColumn(string $column, string $value, string $now): ?array
+    {
+        // Interpolated into the statement below, so it is pinned to the two
+        // literals this class passes. Never reachable from request input.
+        if ($column !== 'token_hmac' && $column !== 'token_hash') {
+            throw new InvalidArgumentException('Unsupported CLI token column: ' . $column);
+        }
+
+        $user = tiny::db()->getOneQuery('
+            SELECT u.*, c.id as token_id, c.name as token_name
+            FROM users u
+            LEFT JOIN cli_tokens c ON u.id = c.user_id
+            WHERE c.' . $column . ' = ? AND c.expires_at > ?
+        ', [$value, $now]);
+
+        return $user ?: null;
     }
 
     /**

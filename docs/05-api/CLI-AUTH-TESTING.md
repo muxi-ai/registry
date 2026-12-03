@@ -22,7 +22,8 @@
 ```sql
 CREATE TABLE cli_tokens (
   user_id INTEGER,
-  token_hash TEXT,          -- Encrypted token
+  token_hash TEXT,          -- Legacy reversible copy; dropped in Phase 4
+  token_hmac CHAR(64),      -- HMAC-SHA256 of the token; what lookups match on
   name TEXT,                -- "CLI Token"
   expires_at DATETIME,      -- Currently: 2099 (never expire)
   last_used_at DATETIME
