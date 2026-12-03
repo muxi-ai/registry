@@ -861,6 +861,28 @@ class AuthMiddleware
 }
 ```
 
+> **⚠️ Do not copy the session handling in that example.** It mirrors what
+> `app/middleware/auth.php` does today, and that is the problem rather than the model to
+> follow.
+>
+> The cookie's `hash` is `Cypher::encrypt($userId)` (`app/models/user.php:94`), and `Cypher`
+> derives its IV from the key — so the value is a **constant per user**, identical on every
+> login for the lifetime of `TINY_CRYPTO_SECRET`. `decrypt($cookie->data['hash'])` then takes
+> the user id on faith. Consequences:
+>
+> - the cookie never rotates, so it cannot be invalidated by logging out and back in
+> - there is **no `sessions` table in this repo at all**, so there is nothing to expire against
+>   and nothing to delete; `User::destroySession()` only drops the client-side cookie
+> - a leaked cookie is therefore a **permanent, unrevocable credential**. The only lever is
+>   rotating `TINY_CRYPTO_SECRET` globally, which today also makes every stored GitHub token
+>   undecryptable
+>
+> This is the same weakness that `muxi-ai/account` fixed in its Phase 1
+> (`account#1` — random opaque session ids resolved through a `sessions` table, with
+> `expires_at` enforced on every request). **`registry` has not had that fix.**
+> `engineering/CYPHER-MIGRATION-PLAN.md` scoped Phase 1 to `account` only; §7.11 there records
+> the gap. New middleware should not add call sites to this pattern in the meantime.
+
 **Register middleware:**
 ```php
 // app/middleware.php
