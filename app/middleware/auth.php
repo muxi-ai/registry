@@ -133,7 +133,7 @@ class AuthMiddleware
         if (!$user && $this->userCookie->exists) {
             $cookieData = (array)$this->userCookie->data;
             if (isset($cookieData['hash'])) {
-                $userData = tiny::model('user')->getSession($cookieData['hash']);
+                $userData = tiny::model('user')->getSession((string)$cookieData['hash']);
                 if ($userData) {
                     $dbUser = tiny::model('user')->getUserById((int)$userData);
                     if ($dbUser) {
@@ -229,9 +229,13 @@ class AuthMiddleware
             return;
         }
 
-        // Decrypt user data from the cookie hash
-        $userData = tiny::model('user')->getSession($this->userCookie->data['hash']);
+        // Resolve the cookie through the sessions table, so that expiry and
+        // revocation apply. The cookie's contents are never trusted: it carries
+        // an opaque id, not the user id.
+        $userData = tiny::model('user')->getSession((string)$this->userCookie->data['hash']);
         if (!$userData) {
+            // Drop the stale cookie so the browser stops replaying it.
+            $this->userCookie->destroy();
             $this->redirectToSignin();
             return;
         }
@@ -333,9 +337,11 @@ class AuthMiddleware
      */
     private function handleInvalidUser(): void
     {
-        // Clear session and cookie data
+        // Revoke server-side as well as dropping the cookie. Destroying the
+        // cookie alone leaves the session row valid for anyone still holding
+        // the id, which is the failure this release exists to remove.
         session_destroy();
-        tiny::cookie('user')->destroy();
+        tiny::model('user')->destroySession();
         // Redirect to sign-in page
         $this->redirectToSignin();
     }

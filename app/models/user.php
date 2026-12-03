@@ -32,66 +32,98 @@ class User extends TinyModel
     }
 
     /**
-     * Creates a user session by setting a secure cookie
+     * Fallback session lifetime, used when TINY_COOKIE_TTL is not configured.
+     */
+    private const SESSION_DURATION = 2592000; // 30 days
+
+    /**
+     * How long a new session should last, in seconds
+     *
+     * Taken from TINY_COOKIE_TTL so that the cookie and the sessions row cannot
+     * drift apart -- a cookie outliving its row would simply stop working, and a
+     * row outliving its cookie would stay valid for anyone holding the value.
+     *
+     * @return int Lifetime in seconds
+     */
+    private function sessionDuration(): int
+    {
+        $ttl = (int)(@$_SERVER['TINY_COOKIE_TTL'] ?: 0);
+        return $ttl > 0 ? $ttl : self::SESSION_DURATION;
+    }
+
+    /**
+     * Creates a user session: records it, then sets the cookie
      *
      * @param int $userId User ID
      * @return void
      */
     public function setSession(int $userId): void
     {
-        // Create and save a secure cookie with encrypted user information
-        tiny::cookie('user', [
-            'hash' => $this->encryptUserHash((string)$userId),
-        ])->save();
+        // Opaque, random session identifier.
+        //
+        // This must NOT be derived from the user id. Cypher derives its IV from
+        // the key, so encrypt($userId) is a constant -- the same value on every
+        // login, for the lifetime of TINY_CRYPTO_SECRET -- which made a session
+        // impossible to rotate or revoke and a leaked cookie permanent.
+        $hash = bin2hex(random_bytes(32));
+        $expiry = time() + $this->sessionDuration();
+
+        tiny::db()->insert('sessions', [
+            'user_id' => $userId,
+            'session_hash' => $hash,
+            'created_at' => date('Y-m-d H:i:s'),
+            'expires_at' => date('Y-m-d H:i:s', $expiry),
+        ]);
+
+        tiny::cookie('user', ['hash' => $hash])->save($expiry);
     }
 
     /**
-     * Gets the user session from the cookie hash
+     * Resolves a session id to its user
      *
-     * @param string $hash The encrypted hash to decrypt
-     * @return object|null User object or null if decryption fails
+     * The cookie carries an opaque id and nothing else, so the lookup has to
+     * happen here: this is what makes expires_at enforceable and
+     * destroySession() effective.
+     *
+     * @param string|null $hash Session id; read from the cookie when omitted
+     * @return int|null User ID, or null if the session is unknown or expired
      */
-    public function getSession(): ?int
+    public function getSession(?string $hash = null): ?int
     {
-        return $this->decryptUserHash(tiny::cookie('user')->data['hash']);
+        $hash = $hash ?? (string)(tiny::cookie('user')->data['hash'] ?? '');
+        if ($hash === '') {
+            return null;
+        }
+
+        // Joining users means a deleted account cannot authenticate even if its
+        // session row outlives it.
+        $session = tiny::db()->getOneQuery(
+            'SELECT s.user_id
+             FROM sessions s
+             JOIN users u ON u.id = s.user_id
+             WHERE s.session_hash = ? AND s.expires_at > ?',
+            [$hash, date('Y-m-d H:i:s')]
+        );
+
+        return $session ? (int)$session['user_id'] : null;
     }
 
     /**
-     * Destroys the current user session(s)
+     * Destroys the current user session
      *
-     * This method removes the user authentication cookie, effectively logging the user out
-     * of the application. It's typically called during the logout process.
+     * Deletes the row first, so the session is revoked server-side whether or
+     * not the browser honours the cookie removal.
      *
      * @return void
      */
     public function destroySession(): void
     {
-        // Delete the user cookie to terminate the session
+        $hash = (string)(tiny::cookie('user')->data['hash'] ?? '');
+        if ($hash !== '') {
+            tiny::db()->delete('sessions', ['session_hash' => $hash]);
+        }
+
         tiny::cookie('user')->destroy();
-    }
-
-    /**
-     * Decrypts a user hash (without nonce)
-     *
-     * @param string $hash The encrypted hash to decrypt
-     * @return int|null User ID or null if decryption fails
-     */
-    public function decryptUserHash(string $hash): ?int
-    {
-        // Decrypt the hash
-        $decrypted = tiny::cypher()->decrypt($hash, @$_SERVER['TINY_CRYPTO_SECRET']);
-        return $decrypted ? (int)$decrypted : null;
-    }
-
-    /**
-     * Encrypts user information into a secure hash (without nonce)
-     *
-     * @param string $data User data to encrypt
-     * @return string Encrypted hash
-     */
-    public function encryptUserHash(string $data): string
-    {
-        return tiny::cypher()->encrypt($data, @$_SERVER['TINY_CRYPTO_SECRET']);
     }
 
     /**
