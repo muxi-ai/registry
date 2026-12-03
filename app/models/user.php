@@ -12,6 +12,19 @@ tiny::helpers(['mailgun']);
 class User extends TinyModel
 {
     /**
+     * HKDF context labels for Cypher.
+     *
+     * Each one is mixed into the subkey that protects its column -- as the HKDF
+     * info string for the lookup hashes, and additionally as the AEAD's
+     * associated data for the sealed values. They are part of the stored format:
+     * once a row exists, changing a label makes that row unreadable. Treat them
+     * as frozen.
+     */
+    private const CLI_TOKEN_CONTEXT = 'cli_token';
+    private const GITHUB_OAUTH_CONTEXT = 'github_oauth_token';
+    private const GITHUB_REFRESH_CONTEXT = 'github_refresh_token';
+
+    /**
      * Retrieves account information for a user
      *
      * @param null|int|string $id User ID (defaults to current user)
@@ -209,6 +222,8 @@ class User extends TinyModel
      */
     public function createOrUpdateUser(object $ghUser)
     {
+        $secret = (string) @$_SERVER['TINY_CRYPTO_SECRET'];
+
         // Prepare the base account payload with default values
         $payload = [
             'github_id' => $ghUser->id,
@@ -217,7 +232,7 @@ class User extends TinyModel
             'github_avatar' => str_replace('?v=4', '', trim($ghUser->avatar_url)),
             'github_email' => trim(strtolower($ghUser->email)),
             'github_type' => strtolower(trim($ghUser->type)),
-            'github_oauth_token' => tiny::cypher()->encrypt($ghUser->github_oauth_token, @$_SERVER['TINY_CRYPTO_SECRET']),
+            'github_oauth_token' => tiny::cypher()->seal($ghUser->github_oauth_token, $secret, self::GITHUB_OAUTH_CONTEXT),
             'first_name' => ucwords(trim($ghUser->first_name)),
             'last_name' => ucwords(trim($ghUser->last_name)),
             'company' => $ghUser->company,
@@ -229,7 +244,7 @@ class User extends TinyModel
         ];
 
         if (!empty($ghUser->github_refresh_token)) {
-            $payload['github_refresh_token'] = tiny::cypher()->encrypt($ghUser->github_refresh_token, @$_SERVER['TINY_CRYPTO_SECRET']);
+            $payload['github_refresh_token'] = tiny::cypher()->seal($ghUser->github_refresh_token, $secret, self::GITHUB_REFRESH_CONTEXT);
         }
         if (!empty($ghUser->github_token_expires_at)) {
             $payload['github_token_expires_at'] = $ghUser->github_token_expires_at;
@@ -252,14 +267,6 @@ class User extends TinyModel
 
         return $payload;
     }
-
-    /**
-     * HKDF context label for CLI token lookup hashes.
-     *
-     * Baked into every stored token_hmac. Changing it invalidates all of them,
-     * so it has to stay as it is.
-     */
-    private const CLI_TOKEN_CONTEXT = 'cli_token';
 
     /**
      * Creates a new CLI token for a user
@@ -366,12 +373,28 @@ class User extends TinyModel
     /**
      * Retrieves the user's GitHub access token by their ID
      *
+     * Reads values written by seal(). open() recognises the legacy format and
+     * falls back to it, so rows that predate the backfill still resolve.
+     *
      * @param int $userId The user's ID
-     * @return string|null The user's GitHub OAuth token or null if not found
+     * @return string|null The user's GitHub OAuth token, or null if there is
+     *                     none stored or it cannot be read
      */
     public function getGitHubAccessTokenByUserId(int $userId): ?string
     {
         $result = tiny::db()->getOne('users', ['id' => $userId], 'github_oauth_token');
-        return $result ? tiny::cypher()->decrypt($result['github_oauth_token'], @$_SERVER['TINY_CRYPTO_SECRET']) : null;
+        if (!$result || ($result['github_oauth_token'] ?? '') === '') {
+            return null;
+        }
+
+        // open() returns false on tamper and on malformed input alike, and ''
+        // is a legitimate plaintext -- so compare identically, not loosely.
+        $token = tiny::cypher()->open(
+            $result['github_oauth_token'],
+            (string) @$_SERVER['TINY_CRYPTO_SECRET'],
+            self::GITHUB_OAUTH_CONTEXT
+        );
+
+        return $token === false ? null : $token;
     }
 }
