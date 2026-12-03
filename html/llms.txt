@@ -150,7 +150,7 @@ The registry is GitHub-backed:
 
 - **GitHub Discussions**: https://muxi.org/community
 - **Twitter**: @muxi_ai
-- **Email**: hi@muxi.org
+- **Email**: muxi@varops.com
 
 ## Licensing
 

@@ -152,7 +152,7 @@ Deploy formations that help with code review, documentation, testing, and deploy
 
 - **Issues:** https://github.com/muxi-ai/registry/issues
 - **Discussions:** https://github.com/muxi-ai/registry/discussions
-- **Email:** support@muxi.org
+- **Email:** muxi@varops.com
 
 ---
 
