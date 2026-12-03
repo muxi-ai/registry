@@ -842,15 +842,22 @@ class AuthMiddleware
 
         // Check session
         $cookie = tiny::cookie('user');
-        if (!$cookie->exists) {
+        if (!$cookie->exists || !isset($cookie->data['hash'])) {
             tiny::redirect('/auth/login');
             return;
         }
 
-        // Load user
-        $userId = decrypt($cookie->data['hash']);
-        $user = tiny::db()->getOne('users', ['id' => $userId]);
+        // Resolve the cookie through the sessions table. The cookie carries an
+        // opaque random id and nothing else, so never read a user id out of it:
+        // getSession() is what enforces expires_at and makes logout revoke.
+        $userId = tiny::model('user')->getSession((string)$cookie->data['hash']);
+        if ($userId === null) {
+            $cookie->destroy();
+            tiny::redirect('/auth/login');
+            return;
+        }
 
+        $user = tiny::db()->getOne('users', ['id' => $userId]);
         if (!$user) {
             tiny::redirect('/auth/login');
             return;
