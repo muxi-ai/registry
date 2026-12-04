@@ -1,0 +1,59 @@
+-- Phase 3: cli_tokens.token_hmac -- SQLite dialect
+--
+-- Companion to 2026-12-03-cli-token-hmac.sql. Read that file for why CLI
+-- tokens move from a reversible ciphertext lookup to an HMAC index.
+--
+-- This one exists because the MySQL version cannot run here. Its ALTER ends
+-- with a positional clause:
+--
+--     ADD COLUMN token_hmac CHAR(64) NULL AFTER token_hash;
+--
+-- SQLite's ALTER TABLE has no AFTER -- added columns always land last -- so
+-- that statement is a syntax error. Column order is cosmetic and nothing in
+-- app/models/user.php selects by position, so dropping the clause costs
+-- nothing.
+--
+-- Dialect mapping:
+--
+--   CHAR(64) NULL  ->  TEXT
+--       Widths are ignored by SQLite; columns are nullable unless declared
+--       NOT NULL, which this one must be while the backfill is still running.
+--
+-- The UNIQUE index deserves a note, because the two engines disagree in a way
+-- that happens to favour us here. In MySQL a UNIQUE index permits many NULLs;
+-- in SQLite, NULLs are likewise treated as distinct from one another. Both
+-- therefore tolerate the partially-backfilled state, where every unconverted
+-- row still has token_hmac IS NULL. If SQLite collapsed NULLs the way it
+-- collapses equal values, this index could not be created until the backfill
+-- finished.
+
+ALTER TABLE cli_tokens ADD COLUMN token_hmac TEXT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS cli_tokens_token_hmac ON cli_tokens (token_hmac);
+
+-- ALTER TABLE ADD COLUMN has no IF NOT EXISTS in SQLite, so running this file
+-- against a database that already has the column prints:
+--
+--     Parse error near line 30: duplicate column name: token_hmac
+--
+-- That is a safe failure, and -- verified against a copy of the production
+-- database -- it is not a fatal one: the sqlite3 CLI reports the error and
+-- continues reading the file, so the CREATE UNIQUE INDEX below still runs and
+-- the index is still created. The file is therefore safe to run as-is on a
+-- database where the column was added by hand; the error line is expected
+-- output, not a reason to stop.
+--
+-- Do not add -bail to that invocation, which would turn it fatal. To skip the
+-- noise entirely, check first:
+--
+--     SELECT COUNT(*) FROM pragma_table_info('cli_tokens')
+--      WHERE name = 'token_hmac';
+--
+-- and omit the ALTER when that returns 1. The CREATE UNIQUE INDEX is
+-- idempotent on its own.
+--
+-- Order of operations, unchanged from the MySQL file: deploy the application
+-- change first (it reads token_hmac and falls back to token_hash), then add
+-- this column, then run migrations/2026-12-03-cli-token-hmac backfill to fill
+-- it. token_hash is reversible, so the HMAC is computed offline without the
+-- token holder. The column is dropped in Phase 5, once no row depends on it.
