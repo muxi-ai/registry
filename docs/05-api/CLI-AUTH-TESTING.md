@@ -21,14 +21,26 @@
 ### 3. Token Storage
 ```sql
 CREATE TABLE cli_tokens (
-  user_id INTEGER,
-  token_hash TEXT,          -- Legacy reversible copy; dropped in Phase 4
-  token_hmac CHAR(64),      -- HMAC-SHA256 of the token; what lookups match on
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  token_hmac TEXT NOT NULL, -- HMAC-SHA256 of the token; the only stored form
   name TEXT,                -- "CLI Token"
   expires_at DATETIME,      -- Currently: 2099 (never expire)
+  created_at DATETIME,
   last_used_at DATETIME
 );
+CREATE UNIQUE INDEX cli_tokens_token_hmac ON cli_tokens (token_hmac);
 ```
+
+`token_hmac` is `HMAC-SHA256(token)` under an HKDF-SHA256 subkey of
+`TINY_CRYPTO_SECRET` with context `cli_token`. Lookups match on it directly --
+one indexed comparison, no decryption.
+
+**The token cannot be recovered from the database.** It is returned once, at
+creation, and nothing in the row reverses to it. The `token_hash` column that
+used to hold a reversible copy was dropped in Phase 5
+(`migrations/2026-12-04-drop-cli-token-hash.*.sql`); a database dump now yields
+HMACs, not credentials.
 
 ### 4. Public API Endpoints
 ```php
@@ -162,7 +174,9 @@ curl -H "Authorization: Bearer $TOKEN" \
   https://registry.muxi.org/api/formations/publish
 
 # Check database
-sqlite3 registry.db "SELECT last_used_at FROM cli_tokens WHERE token_hash = ..."
+# The token's HMAC cannot be computed in SQL, so find the row by name or user
+# rather than by the credential itself.
+sqlite3 registry.db "SELECT name, last_used_at FROM cli_tokens ORDER BY last_used_at DESC LIMIT 1;"
 # Expected: Timestamp should update each time token is used
 ```
 
@@ -209,9 +223,9 @@ done
 -- Check token was created
 SELECT * FROM cli_tokens WHERE user_id = YOUR_USER_ID;
 
--- Check token hash (should be encrypted)
-SELECT token_hash FROM cli_tokens LIMIT 1;
--- Should NOT be readable plaintext
+-- Check the stored form (should be a 64-char hex HMAC, never the token)
+SELECT token_hmac FROM cli_tokens LIMIT 1;
+-- Should be 64 hex chars, and must NOT reverse to the token under any key
 
 -- Check last_used_at updates
 SELECT name, last_used_at FROM cli_tokens ORDER BY last_used_at DESC;
