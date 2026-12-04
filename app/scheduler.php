@@ -11,15 +11,15 @@ require_once $tiny_path . '/tiny.php';
 // Test job
 // tiny::scheduler()->job('Test/job')->everySecond(10);
 
-// Settlements
-tiny::scheduler()->job('Settlements/processOnly')->everyTwoMinutes();
-// tiny::scheduler()->job('Settlements/processAndCharge')->daily();
+// Remove sessions whose expiry has passed. Off the hour so it does not land
+// with everything else that runs at midnight.
+tiny::scheduler()->job('Sessions/prune')->daily(3, 17);
 
-// Credits auto-topups
-tiny::scheduler()->job('Credits/topups')->everyMinute();
-
-// Subscription credits replenish for special accounts
-tiny::scheduler()->job('Replenish/run')->monthly('*', -1, 23, 59);
+// Settlements, Credits and Replenish were registered here but no such job
+// classes exist in this repo -- they came in with the framework scaffolding
+// from another application, and the scheduler has been failing to find them
+// every minute since. Removed rather than commented out; git has them if they
+// are ever wanted.
 
 // ------------------------------
 // 3. run the scheduler
