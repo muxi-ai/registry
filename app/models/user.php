@@ -243,12 +243,21 @@ class User extends TinyModel
             'last_seen_at' => date('Y-m-d H:i:s'),
         ];
 
-        if (!empty($ghUser->github_refresh_token)) {
-            $payload['github_refresh_token'] = tiny::cypher()->seal($ghUser->github_refresh_token, $secret, self::GITHUB_REFRESH_CONTEXT);
-        }
-        if (!empty($ghUser->github_token_expires_at)) {
-            $payload['github_token_expires_at'] = $ghUser->github_token_expires_at;
-        }
+        // github_refresh_token and github_token_expires_at were written here and
+        // read nowhere, and in practice never written either: both columns are
+        // empty for every account on record. A GitHub App only returns a
+        // refresh_token and expires_in when "expiring user authorization
+        // tokens" is enabled for it, and it is not -- so the user token does
+        // not expire and GitHub sends neither field.
+        //
+        // Storing a credential nothing consumes is the thing the rest of this
+        // work has been removing, so the writes are gone. The columns stay, and
+        // this is the note for whoever needs them: if expiring user tokens are
+        // ever switched on, github_oauth_token starts expiring after eight
+        // hours and every GitHub operation breaks once it does. That needs an
+        // actual refresh flow -- re-seal the new token under
+        // GITHUB_REFRESH_CONTEXT, which is still defined above for the purpose
+        // -- not just these two lines back.
 
         // tiny::dd($payload);
 
