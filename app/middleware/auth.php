@@ -294,17 +294,6 @@ class AuthMiddleware
     }
 
     /**
-     * Decrypts an API token
-     *
-     * @param string $token The encrypted token
-     * @return false|string The decrypted token or false on failure
-     */
-    private function decryptToken(string $token): false|string
-    {
-        return tiny::cypher()->decrypt($token, @$_SERVER['TINY_CRYPTO_SECRET']);
-    }
-
-    /**
      * Sends an API error response
      *
      * @param string $message Error message
