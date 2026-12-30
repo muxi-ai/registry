@@ -7,7 +7,7 @@
 
 ## Overview
 
-Implemented automatic README generation using OpenAI's GPT-4o-mini for formations that don't include a README.md file.
+Implemented automatic README generation using OpenAI's GPT-5.4 mini for formations that don't include a README.md file.
 
 ## Features
 
@@ -66,13 +66,7 @@ private function generateReadmeWithLLM($formationData, $tempDir)
         ], JSON_PRETTY_PRINT);
         
         // Call OpenAI with comprehensive prompt
-        $response = tiny::openai()->sendMessage(
-            $userPrompt,
-            $systemPrompt,
-            [],
-            2000,  // More tokens for comprehensive README
-            'gpt-4o-mini'
-        );
+        $data = tiny::model('llm')->json($systemPrompt, $userPrompt, 2000);
         
         // Parse response and return README
         // Falls back to basic README if LLM fails
@@ -232,7 +226,7 @@ MIT
 ### When LLM is Used
 
 1. **README.md doesn't exist** in the uploaded ZIP
-2. **OpenAI API key is configured** (`APP_OPENAI_API_KEY`)
+2. **OpenAI API key is configured** (`TINY_OPENAI_API_KEY`)
 3. **API call succeeds**
 
 ### When Fallback is Used
@@ -306,27 +300,14 @@ try {
 
 ```bash
 # .env or environment
-APP_OPENAI_API_KEY=sk-...
+TINY_OPENAI_API_KEY=sk-...
 ```
 
 ### OpenAI Settings
 
-- **Model**: `gpt-4o-mini` (cost-effective, fast)
+- **Model**: `gpt-5.4-mini` (set in `app/models/llm.php`)
 - **Max tokens**: `2000` (enough for comprehensive README)
 - **Temperature**: Default (balanced creativity/accuracy)
-
-### Cost Estimate
-
-**Per README generation**:
-- Input: ~500 tokens (formation info + prompt)
-- Output: ~1000-1500 tokens (comprehensive README)
-- Total: ~2000 tokens per generation
-
-**At GPT-4o-mini pricing** (~$0.15 per 1M tokens):
-- Cost per README: ~$0.0003 (0.03 cents)
-- 1000 formations: ~$0.30
-
-**Very affordable!** 💰
 
 ---
 
@@ -391,7 +372,7 @@ CREATE TABLE formation_categories (
 
 1. **Temporarily disable API key**:
    ```bash
-   unset APP_OPENAI_API_KEY
+   unset TINY_OPENAI_API_KEY
    ```
 
 2. **Upload formation**:

@@ -1,6 +1,6 @@
 <?php
 
-tiny::helpers(['github', 'openai']);
+tiny::helpers(['github']);
 
 /**
  * API Controller for formations endpoints
@@ -1003,35 +1003,21 @@ PROMPT;
 
             // Call OpenAI
             error_log("Calling OpenAI for README generation...");
-            $response = tiny::openai()->sendMessage(
-                $userPrompt,
-                $systemPrompt,
-                [],
-                2000,  // More tokens for comprehensive README
-                'gpt-4o-mini'
-            );
+            $data = tiny::model('llm')->json($systemPrompt, $userPrompt, 2000);
 
-            error_log("OpenAI raw response: " . substr($response, 0, 500));
-            $result = json_decode($response, true);
+            // Check if data has readme and categories
+            if (isset($data['readme'], $data['categories'])) {
+                error_log("✅ LLM SUCCESS! Categories: " . implode(', ', $data['categories']));
 
-            if ($result && !$result['error'] && isset($result['data'])) {
-                $data = $result['data'];
-                error_log("LLM data received: " . json_encode($data));
+                // Return both README and categories as array
+                return [
+                    'readme' => $data['readme'],
+                    'categories' => $data['categories']
+                ];
+            }
 
-                // Check if data has readme and categories
-                if (isset($data['readme']) && isset($data['categories'])) {
-                    error_log("✅ LLM SUCCESS! Categories: " . implode(', ', $data['categories']));
-
-                    // Return both README and categories as array
-                    return [
-                        'readme' => $data['readme'],
-                        'categories' => $data['categories']
-                    ];
-                }
-
+            if ($data !== null) {
                 error_log("⚠️ LLM data missing readme or categories fields");
-            } else {
-                error_log("⚠️ LLM generation failed: " . json_encode($result));
             }
 
             // Fallback to basic README if LLM fails
